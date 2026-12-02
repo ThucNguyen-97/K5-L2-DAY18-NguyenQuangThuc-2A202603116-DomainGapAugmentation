@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Công cụ rà nhãn Day 18</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #eef2f7; color: #172033; font: 15px system-ui, sans-serif }
+    header { padding: 14px 18px; background: #17365d; color: white }
+    h1 { margin: 0 0 4px; font-size: 21px }
+    header p { margin: 0; opacity: .85 }
+    main { max-width: 1400px; margin: auto; padding: 14px }
+    .toolbar, .subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 10px }
+    button, select, input { font: inherit }
+    button { border: 1px solid #9aaac0; border-radius: 5px; background: white; padding: 7px 10px; cursor: pointer }
+    button:hover { background: #e8f1ff }
+    button.primary { background: #1769aa; border-color: #1769aa; color: white }
+    button.danger { color: #a40000 }
+    input[type=file] { max-width: 270px }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px }
+    .card { background: white; border: 1px solid #cad4e1; border-radius: 7px; padding: 10px }
+    #viewer:fullscreen { padding: 14px; background: #17212b; border: 0; border-radius: 0 }
+    #viewer:fullscreen #canvas { height: calc(100vh - 70px); }
+    #canvas { display: block; width: 100%; height: min(72vh, 700px); background: #17212b; cursor: crosshair; touch-action: none }
+    #canvas.pan { cursor: grab }
+    label { display: block; margin: 8px 0 }
+    select, input[type=text] { width: 100%; padding: 5px }
+    .inline { display: flex; align-items: center; gap: 6px }
+    .inline select { width: auto; flex: 1 }
+    #frames { max-width: 280px }
+    #status { min-height: 22px; color: #245b31 }
+    #help { color: #46566e; line-height: 1.45 }
+    #boxes { max-height: 150px; overflow: auto; width: 100%; padding: 4px }
+    .muted { color: #65748a }
+    @media (max-width: 800px) { .layout { grid-template-columns: 1fr } #canvas { height: 55vh } }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Công cụ rà nhãn Day 18</h1>
+  <p>Tải ảnh và nhãn vào trình duyệt; dữ liệu chỉ nằm trên máy của anh.</p>
+</header>
+<main>
+  <div class="toolbar card">
+    <label class="inline">Tải bộ ảnh
+      <input id="imageFiles" type="file" accept="image/*,.jpg,.jpeg,.png,.webp,.bmp" multiple>
+    </label>
+    <label class="inline">Tải tệp nhãn
+      <input id="labelFile" type="file" accept=".xml,.json">
+    </label>
+    <button id="saveProgress" class="primary">Lưu tiến độ (ghi đè)</button>
+    <button id="newSet">Tạo bộ nhãn mới</button>
+  </div>
+  <div class="subbar card">
+    <button id="prev">← Trước</button>
+    <select id="frames" aria-label="Chọn ảnh"></select>
+    <button id="next">Sau →</button>
+    <button id="zoomOut">−</button><button id="zoomIn">+</button><button id="fit">Toàn ảnh</button><button id="fullscreen">Toàn màn hình</button>
+    <span id="progress" class="muted"></span>
+  </div>
+  <div class="layout">
+    <section id="viewer" class="card">
+      <canvas id="canvas" tabindex="0"></canvas>
+      <p id="status" role="status">Hãy tải bộ ảnh để bắt đầu.</p>
+    </section>
+    <aside class="card">
+      <h3>Điều khiển nhãn</h3>
+      <p id="help">Chọn lớp rồi kéo vùng trống để vẽ box. Bấm vào box để chọn; kéo box để di chuyển. Phím Delete để xóa, C = car, P = person.</p>
+      <label>Lớp đang vẽ
+        <select id="className"><option>car</option><option>person</option></select>
+      </label>
+      <button id="drawMode">Vẽ box mới</button>
+      <button id="delete" class="danger">Xóa box đang chọn</button>
+      <label>Danh sách box<select id="boxes" size="7"></select></label>
+      <p class="muted">Nút “Tạo bộ nhãn mới” lấy tên tệp nhãn đang chọn và xuất dạng <code>ten_moi_v1.xml</code>, rồi tự tăng lên v2, v3…</p>
+    </aside>
+  </div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const canvas = $('canvas'), ctx = canvas.getContext('2d');
+  const state = { images: [], index: 0, zoom: 1, boxes: new Map(), selected: -1, drawing: false, drag: null };
+  let pendingLabels = null, currentLabelBase = 'nhan';
+  const history = [];
+  let draftBoxes = new Map();
+  const autosaveKey = 'day18-label-autosave-v1';
+  try {
+    const saved = JSON.parse(localStorage.getItem(autosaveKey) || 'null');
+    if (saved?.boxes) draftBoxes = new Map(Object.entries(saved.boxes));
+  } catch (_) {}
+  let currentImage = null, raf = 0;
+
+  const say = text => { $('status').textContent = text; };
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  const key = name => name.split(/[\\/]/).pop();
+  const imageKey = name => key(name).toLowerCase();
+  function autosave() {
+    if (!state.images.length) return;
+    try { localStorage.setItem(autosaveKey, JSON.stringify({ savedAt: new Date().toISOString(), boxes: Object.fromEntries(state.boxes) })); } catch (_) {}
+  }
+  function cloneBoxes() {
+    return JSON.parse(JSON.stringify(Object.fromEntries(state.boxes)));
+  }
+  function remember() {
+    history.push(cloneBoxes());
+    if (history.length > 50) history.shift();
+  }
+  function undo() {
+    if (!history.length) { say('Không còn thao tác để hoàn tác.'); return; }
+    state.boxes = new Map(Object.entries(history.pop())); state.selected = -1; autosave(); refreshBoxes(); say('Đã hoàn tác thao tác gần nhất.');
+  }
+
+  function resizeCanvas() {
+    const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(r.width * d)); canvas.height = Math.max(1, Math.round(r.height * d));
+    ctx.setTransform(d, 0, 0, d, 0, 0); draw();
+  }
+  function viewSize() { const r = canvas.getBoundingClientRect(); return { w: r.width, h: r.height }; }
+  function scale() {
+    if (!currentImage) return 1;
+    const v = viewSize();
+    return state.zoom * Math.min(v.w / currentImage.width, v.h / currentImage.height);
+  }
+  function offset() {
+    if (!currentImage) return { x: 0, y: 0 };
+    const s = scale(), v = viewSize(); return { x: (v.w - currentImage.width * s) / 2, y: (v.h - currentImage.height * s) / 2 };
+  }
+  function point(ev) {
+    const r = canvas.getBoundingClientRect(), o = offset(), s = scale();
+    return { x: clamp((ev.clientX - r.left - o.x) / s, 0, currentImage.width), y: clamp((ev.clientY - r.top - o.y) / s, 0, currentImage.height) };
+  }
+  function draw() {
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+      const v = viewSize(); ctx.clearRect(0, 0, v.w, v.h); ctx.fillStyle = '#17212b'; ctx.fillRect(0, 0, v.w, v.h);
+      if (!currentImage) return;
+      const s = scale(), o = offset(); ctx.drawImage(currentImage, o.x, o.y, currentImage.width * s, currentImage.height * s);
+      const list = state.boxes.get(state.images[state.index]?.name) || [];
+      list.forEach((b, i) => { const x = o.x + b.x * s, y = o.y + b.y * s, w = (b.x2-b.x)*s, h = (b.y2-b.y)*s;
+        ctx.strokeStyle = i === state.selected ? '#ffd43b' : (b.label === 'person' ? '#ff6b6b' : '#42d392'); ctx.lineWidth = i === state.selected ? 3 : 2;
+        ctx.strokeRect(x, y, w, h); ctx.fillStyle = ctx.strokeStyle; ctx.font = 'bold 13px system-ui'; ctx.fillText(`${i+1} ${b.label}`, x + 3, Math.max(y + 14, 14));
+      });
+    });
+  }
+  function refreshBoxes() {
+    const list = state.boxes.get(state.images[state.index]?.name) || []; $('boxes').innerHTML = '';
+    list.forEach((b, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${i+1}. ${b.label} [${Math.round(b.x)},${Math.round(b.y)}]`; $('boxes').append(o); });
+    $('boxes').value = state.selected >= 0 ? state.selected : ''; $('progress').textContent = state.images.length ? `Ảnh ${state.index+1}/${state.images.length} · ${list.length} box` : '';
+    draw();
+  }
+  function show(index) {
+    if (!state.images.length) return; state.index = clamp(index, 0, state.images.length - 1); state.selected = -1;
+    const item = state.images[state.index]; currentImage = new Image(); currentImage.onload = () => { state.zoom = 1; refreshBoxes(); }; currentImage.src = item.url;
+    $('frames').value = state.index; $('frames').scrollIntoView({ block: 'nearest' });
+  }
+  function isImageFile(file) {
+    return file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif)$/i.test(file.name);
+  }
+  function setImages(files) {
+    const all = [...files];
+    const selected = all.filter(isImageFile).sort((a,b) => key(a.name).localeCompare(key(b.name), undefined, {numeric:true}));
+    state.images.forEach(i => URL.revokeObjectURL(i.url)); state.images = selected.map(f => ({ name: key(f.name), url: URL.createObjectURL(f), file: f }));
+    state.boxes = new Map(state.images.map(i => [i.name, state.boxes.get(i.name) || draftBoxes.get(i.name) || pendingLabels?.get(i.name) || []])); $('frames').innerHTML = '';
+    state.images.forEach((i, n) => { const o = document.createElement('option'); o.value = n; o.textContent = `${n+1}. ${i.name}`; $('frames').append(o); });
+    const restored = state.images.filter(i => draftBoxes.has(i.name)).length;
+    say(`${state.images.length} ảnh đã được tải${all.length !== state.images.length ? ` (trình duyệt nhận ${all.length} tệp)` : ''}${restored ? ` · đã khôi phục tiến độ ${restored} ảnh` : ''}.`); show(0);
+  }
+  function hit(p) { const list = state.boxes.get(state.images[state.index]?.name) || []; for (let i=list.length-1;i>=0;i--) { const b=list[i]; if (p.x>=b.x&&p.x<=b.x2&&p.y>=b.y&&p.y<=b.y2) return i; } return -1; }
+  canvas.addEventListener('pointerdown', ev => { if (!currentImage) return; const p = point(ev), list = state.boxes.get(state.images[state.index].name) || [], hitIndex = hit(p); canvas.setPointerCapture(ev.pointerId);
+    remember();
+    if (hitIndex >= 0) { state.selected = hitIndex; const b=list[hitIndex]; state.drag = { x:p.x, y:p.y, box:{...b} }; refreshBoxes(); return; }
+    state.selected = -1; state.drawing = { x:p.x, y:p.y }; refreshBoxes();
+  });
+  canvas.addEventListener('pointermove', ev => { if (!currentImage) return; const p=point(ev), list=state.boxes.get(state.images[state.index].name)||[];
+    if (state.drag) { const d=state.drag, b=list[state.selected]; const dx=p.x-d.x, dy=p.y-d.y; b.x=clamp(d.box.x+dx,0,currentImage.width); b.y=clamp(d.box.y+dy,0,currentImage.height); b.x2=clamp(d.box.x2+dx,b.x,currentImage.width); b.y2=clamp(d.box.y2+dy,b.y,currentImage.height); refreshBoxes(); }
+    else if (state.drawing) { const d=state.drawing; draw(); const s=scale(), o=offset(); ctx.strokeStyle='#ffd43b'; ctx.lineWidth=2; ctx.strokeRect(o.x+Math.min(d.x,p.x)*s,o.y+Math.min(d.y,p.y)*s,Math.abs(p.x-d.x)*s,Math.abs(p.y-d.y)*s); }
+  });
+  canvas.addEventListener('pointerup', ev => { if (!currentImage) return; const p=point(ev), list=state.boxes.get(state.images[state.index].name)||[];
+    if (state.drag) { state.drag=null; autosave(); } else if (state.drawing) { const d=state.drawing; const b={x:Math.min(d.x,p.x),y:Math.min(d.y,p.y),x2:Math.max(d.x,p.x),y2:Math.max(d.y,p.y),label:$('className').value}; if(b.x2-b.x>=2&&b.y2-b.y>=2){list.push(b);state.selected=list.length-1;autosave();} state.drawing=null; refreshBoxes(); }
+  });
+  $('delete').onclick=()=>{const l=state.boxes.get(state.images[state.index]?.name)||[];if(state.selected>=0){remember();l.splice(state.selected,1);state.selected=-1;autosave();refreshBoxes();}};
+  $('boxes').onchange=()=>{state.selected=Number($('boxes').value);draw();};
+  $('frames').onchange=()=>show(Number($('frames').value)); $('prev').onclick=()=>show(state.index-1); $('next').onclick=()=>show(state.index+1);
+  $('zoomIn').onclick=()=>{state.zoom*=1.2;draw();}; $('zoomOut').onclick=()=>{state.zoom/=1.2;draw();}; $('fit').onclick=()=>{state.zoom=1;draw();}; $('drawMode').onclick=()=>say('Kéo vùng trống trên ảnh để vẽ box mới.');
+  $('fullscreen').onclick=async()=>{try{if(!document.fullscreenElement)await $('viewer').requestFullscreen();else await document.exitFullscreen();}catch(e){say('Trình duyệt không cho phép chế độ toàn màn hình.');}};
+  document.addEventListener('fullscreenchange',()=>{ $('fullscreen').textContent=document.fullscreenElement?'Thoát toàn màn hình':'Toàn màn hình'; setTimeout(resizeCanvas,50); });
+  window.addEventListener('beforeunload', autosave); window.addEventListener('resize', resizeCanvas); window.addEventListener('keydown', ev=>{const k=ev.key.toLowerCase();if((ev.ctrlKey||ev.metaKey)&&k==='z'){ev.preventDefault();undo();return;}if(ev.key==='Delete') $('delete').click(); if(k==='c')$('className').value='car';if(k==='p')$('className').value='person';if(k==='d')show(state.index-1);if(k==='f')show(state.index+1);});
+  $('imageFiles').onchange=ev=>{ if (!ev.target.files.length) { say('Chưa chọn được ảnh. Hãy vào thư mục rồi chọn một hoặc nhiều file ảnh (có thể dùng Ctrl+A).'); return; } setImages(ev.target.files); };
+
+  function parseLabels(text) {
+    const out = new Map();
+    try { const json=JSON.parse(text); Object.entries(json).forEach(([name, boxes])=>out.set(key(name), boxes.map(b=>({x:b.x??b.xtl,y:b.y??b.ytl,x2:b.x2??b.xbr,y2:b.y2??b.ybr,label:b.label||b.class||'car'})))); return out; } catch (_) {}
+    const xml=new DOMParser().parseFromString(text,'application/xml'); if(xml.querySelector('parsererror')) throw Error('XML không hợp lệ');
+    xml.querySelectorAll('image').forEach(node=>{const name=key(node.getAttribute('name')||'');const arr=[];node.querySelectorAll('box').forEach(b=>arr.push({x:+b.getAttribute('xtl'),y:+b.getAttribute('ytl'),x2:+b.getAttribute('xbr'),y2:+b.getAttribute('ybr'),label:b.getAttribute('label')||'car'}));out.set(name,arr);});
+    xml.querySelectorAll('annotation').forEach(node=>{const name=key(node.querySelector('filename')?.textContent||'');const arr=[];node.querySelectorAll('object').forEach(o=>{const b=o.querySelector('bndbox');if(b)arr.push({x:+b.querySelector('xmin').textContent,y:+b.querySelector('ymin').textContent,x2:+b.querySelector('xmax').textContent,y2:+b.querySelector('ymax').textContent,label:o.querySelector('name')?.textContent||'car'});});if(name)out.set(name,arr);});
+    return out;
+  }
+  $('labelFile').onchange=async ev=>{const f=ev.target.files[0];if(!f)return;try{if(state.images.length)remember();currentLabelBase=f.name.replace(/\.[^.]+$/,'').replace(/_moi_v\d+$/i,'')||'nhan';const parsed=parseLabels(await f.text());pendingLabels=parsed;let count=0, matched=0;parsed.forEach((v,n)=>{if(state.boxes.has(n)){state.boxes.set(n,v);count+=v.length;matched++;}});autosave();refreshBoxes();say(state.images.length?`Đã tải ${count} box từ ${f.name}.`:`Đã đọc ${parsed.size} ảnh trong ${f.name}. Hãy tải bộ ảnh để hiện nhãn.`);}catch(e){say('Không đọc được bộ nhãn: '+e.message);}};
+  function xmlEscape(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));}
+  function exportXml(){let s='<?xml version="1.0" encoding="UTF-8"?><annotations><version>1.1</version>';state.images.forEach(i=>{s+=`<image id="${state.images.indexOf(i)}" name="${xmlEscape(i.name)}" width="${i.file?.width||480}" height="${i.file?.height||300}"><box>`;const l=state.boxes.get(i.name)||[];s=s.replace('<box>','');l.forEach(b=>s+=`<box label="${xmlEscape(b.label)}" xtl="${b.x.toFixed(2)}" ytl="${b.y.toFixed(2)}" xbr="${b.x2.toFixed(2)}" ybr="${b.y2.toFixed(2)}"/>`);s+='</image>';});return s+'</annotations>';}
+  function download(name, text, type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+  $('saveProgress').onclick=()=>{if(!state.images.length){say('Chưa có dữ liệu để lưu. Hãy tải ảnh trước.');return;}const payload={version:1,savedAt:new Date().toISOString(),images:state.images.map(i=>i.name),boxes:Object.fromEntries(state.boxes)};localStorage.setItem(autosaveKey,JSON.stringify(payload));localStorage.setItem('day18-label-progress',JSON.stringify(payload));draftBoxes=new Map(Object.entries(payload.boxes));say('Đã ghi đè tiến độ gần nhất trong trình duyệt.');};
+  $('newSet').onclick=()=>{if(!state.images.length){say('Hãy tải bộ ảnh trước.');return;}const base=`${currentLabelBase}_moi`;let n=Number(localStorage.getItem('day18-label-version:'+base)||0)+1;localStorage.setItem('day18-label-version:'+base,n);download(`${base}_v${n}.xml`,exportXml(),'application/xml');say(`Đã tạo bộ nhãn mới: ${base}_v${n}.xml`);};
+  resizeCanvas();
+})();
+</script>
+</body>
+</html>

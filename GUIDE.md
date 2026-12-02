@@ -16,6 +16,19 @@ Xem [hạn và cách nộp bài](SUBMISSION.md).
 
 ## 1. Rà nhãn
 
+### Công cụ rà nhãn linh hoạt
+
+Nếu muốn tự chọn bộ ảnh và bộ nhãn thay vì dùng trang đã cấu hình sẵn, mở
+`offline/label_tool.html` bằng Chrome hoặc Edge. Bấm **Tải bộ ảnh**, chọn
+**Tải bộ nhãn** để nạp XML CVAT (hoặc JSON tiến độ), rồi rà từng ảnh trên
+canvas. **Lưu tiến độ** tải xuống một file JSON và đồng thời lưu bản sao trong
+trình duyệt. Khi cần tạo một bộ XML mới, nhập tên gốc rồi bấm **Tạo bộ nhãn
+mới**; công cụ sẽ tạo lần lượt `nhan_moi_v1.xml`, `nhan_moi_v2.xml`, ...
+
+XML xuất ra là CVAT for images 1.1 và có thể đặt vào `results/`. Công cụ này
+không thay thế quy tắc rà nhãn bằng mắt; người làm bài vẫn phải tự kiểm tra
+từng ảnh và không dùng ảnh `test_real` để train.
+
 Mở bằng Chrome hoặc Edge, từ thư mục repo đã tải về:
 
 - `offline/label_test.html` mở 24 ảnh thật để so cấu hình (`test_real`).
