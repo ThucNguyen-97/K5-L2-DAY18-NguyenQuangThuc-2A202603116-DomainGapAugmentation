@@ -1,0 +1,80 @@
+{
+  "name": "thu4",
+  "seed": 0,
+  "config": {
+    "note": "Thêm mosaic để ghép nhiều ảnh train, tăng đa dạng bối cảnh.",
+    "real": 1,
+    "synth": {
+      "count": 200
+    },
+    "augment": {
+      "mosaic": 0.5
+    },
+    "offline": {},
+    "iterations": 400,
+    "imgsz": 480,
+    "freeze": 10
+  },
+  "train_images": {
+    "real": 30,
+    "synth": 200,
+    "augmented": 0
+  },
+  "device": "0",
+  "train_seconds": 78,
+  "labels": "78f72282be1f",
+  "metrics": {
+    "test_real": {
+      "person": {
+        "support": 25,
+        "tp": 13,
+        "fp": 11,
+        "ap50": 52.0,
+        "recall": 52.0,
+        "precision": 54.2
+      },
+      "car": {
+        "support": 85,
+        "tp": 64,
+        "fp": 19,
+        "ap50": 76.8,
+        "recall": 75.3,
+        "precision": 77.1
+      },
+      "all": {
+        "support": 110,
+        "tp": 77,
+        "fp": 30,
+        "ap50": 64.4,
+        "recall": 70.0,
+        "precision": 72.0
+      }
+    },
+    "test_synth": {
+      "person": {
+        "support": 26,
+        "tp": 26,
+        "fp": 1,
+        "ap50": 100.0,
+        "recall": 100.0,
+        "precision": 96.3
+      },
+      "car": {
+        "support": 22,
+        "tp": 22,
+        "fp": 0,
+        "ap50": 100.0,
+        "recall": 100.0,
+        "precision": 100.0
+      },
+      "all": {
+        "support": 48,
+        "tp": 48,
+        "fp": 1,
+        "ap50": 100.0,
+        "recall": 100.0,
+        "precision": 98.0
+      }
+    }
+  }
+}
